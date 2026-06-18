@@ -1,0 +1,141 @@
+// =========================================================
+// MAPEAMENTO DE HARDWARE (Pinos do ESP32)
+// =========================================================
+const int PIN_TEMP     = 34; // Sensor de Temperatura (Analógico)
+const int PIN_LDR      = 35; // Fotorresistor (Analógico)
+const int PIN_POT      = 32; // Potenciômetro (Analógico)
+const int PIN_BTN      = 14; // Botão de controle (Digital)
+const int PIN_BUZZER   = 12; // Buzzer (Digital)
+const int PIN_LED_R    = 25; // LED RGB - Vermelho (PWM)
+const int PIN_LED_G    = 26; // LED RGB - Verde (PWM)
+const int PIN_LED_B    = 27; // LED RGB - Azul (PWM)
+
+// =========================================================
+// VARIÁVEIS DE ESTADO E NUVEM
+// =========================================================
+volatile bool sistemaAtivo = true; // Controlado por interrupção externa
+unsigned long tempoUltimaInterrupcao = 0;
+bool ledEstado = false;
+
+// Variáveis controladas pela Nuvem (Arduino IoT Cloud)
+bool lerTemperatura = true;
+bool lerLuminosidade = true;
+bool buzzerAtivo = true;
+
+// =========================================================
+// INTERRUPÇÃO EXTERNA (Botão)
+// =========================================================
+void IRAM_ATTR tratarBotao() {
+  unsigned long tempoAtual = millis();
+  // Debounce de 200ms
+  if (tempoAtual - tempoUltimaInterrupcao > 200) {
+    sistemaAtivo = !sistemaAtivo; // Alterna estado do sistema
+    tempoUltimaInterrupcao = tempoAtual;
+  }
+}
+
+// =========================================================
+// CONFIGURAÇÃO INICIAL
+// =========================================================
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(PIN_TEMP, INPUT);
+  pinMode(PIN_LDR, INPUT);
+  pinMode(PIN_POT, INPUT);
+  
+  pinMode(PIN_BUZZER, OUTPUT);
+  pinMode(PIN_LED_R, OUTPUT);
+  pinMode(PIN_LED_G, OUTPUT);
+  pinMode(PIN_LED_B, OUTPUT);
+
+  // Configuração da interrupção externa no botão
+  pinMode(PIN_BTN, INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(PIN_BTN), tratarBotao, FALLING);
+}
+
+// =========================================================
+// LOOP PRINCIPAL
+// =========================================================
+void loop() {
+  // 1. Leituras de Sensores
+  float temperaturaC = 0.0;
+  if (lerTemperatura) {
+    int valorBrutoTemp = analogRead(PIN_TEMP);
+    // Conversão genérica para LM35 (Ajuste conforme o datasheet do sensor exato)
+    temperaturaC = (valorBrutoTemp * 3.3 / 4095.0) * 100.0; 
+  }
+
+  int luminosidade = 0;
+  if (lerLuminosidade) {
+    luminosidade = analogRead(PIN_LDR); 
+  }
+  
+  int valorPot = analogRead(PIN_POT); // Leitura de 0 a 4095
+
+  // 2. Lógica de Condições
+  bool alertaTemperatura = (temperaturaC < 0.0 || temperaturaC > 25.0); 
+  bool ambienteEscuro = (luminosidade < 2000); // Limite de luminosidade ajustável
+
+  // Controle do Buzzer
+  if (buzzerAtivo && alertaTemperatura && sistemaAtivo) {
+    digitalWrite(PIN_BUZZER, HIGH);
+  } else {
+    digitalWrite(PIN_BUZZER, LOW);
+  }
+
+  // Controle do LED RGB
+  if (!sistemaAtivo || alertaTemperatura || !ambienteEscuro) {
+    // Desligar o LED se o sistema estiver inativo, houver perigo ou ambiente claro
+    definirCorRGB(0, 0, 0); 
+    ledEstado = false;
+  } else {
+    ledEstado = true;
+    // Mapeamento de Tensão (Potenciômetro) para Cor
+    if (valorPot < 1365) {
+      definirCorRGB(255, 0, 0); // Tensão Baixa -> Vermelho
+    } else if (valorPot < 2730) {
+      definirCorRGB(255, 255, 0); // Tensão Média -> Amarelo
+    } else {
+      definirCorRGB(0, 0, 255); // Tensão Alta -> Azul
+    }
+  }
+
+  // 3. Monitor Serial
+  Serial.print("LED RGB: ");
+  Serial.println(ledEstado ? "ON" : "OFF");
+  
+  Serial.print("Temperatura: ");
+  Serial.print(temperaturaC);
+  Serial.println(" C");
+
+  if (alertaTemperatura) {
+    Serial.println("Perigo! Desligar!");
+  }
+
+  delay(1000); // Atualização a cada 1 segundo
+}
+
+// =========================================================
+// FUNÇÕES AUXILIARES E INTEGRAÇÃO CLOUD
+// =========================================================
+void definirCorRGB(int r, int g, int b) {
+  analogWrite(PIN_LED_R, r);
+  analogWrite(PIN_LED_G, g);
+  analogWrite(PIN_LED_B, b);
+}
+
+// Função simulada para processar os comandos do painel Cloud
+void receberComandoNuvem(String comando) {
+  if (comando == "Ligar") { definirCorRGB(255, 255, 255); }
+  else if (comando == "Desligar") { definirCorRGB(0, 0, 0); }
+  else if (comando == "Vermelho") { definirCorRGB(255, 0, 0); delay(1000); }
+  else if (comando == "Amarelo") { definirCorRGB(255, 255, 0); delay(1000); }
+  else if (comando == "Azul") { definirCorRGB(0, 0, 255); delay(1000); }
+  else if (comando == "Desativar Temperatura") { lerTemperatura = false; }
+  else if (comando == "Ativar Temperatura") { lerTemperatura = true; }
+  else if (comando == "Desativar Detector") { lerLuminosidade = false; }
+  else if (comando == "Ativar Detector") { lerLuminosidade = true; }
+  else if (comando == "Desativar Buzzer") { buzzerAtivo = false; }
+  else if (comando == "Ativar Buzzer") { buzzerAtivo = true; }
+}
